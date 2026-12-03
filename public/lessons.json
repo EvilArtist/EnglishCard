@@ -4,5 +4,11 @@
     "title": "Bub · Bài học đầu tiên",
     "pdf": "lessons/bub/bub.pdf",
     "texts": "lessons/bub/texts.json"
+  },
+  {
+    "id": "bub-dec",
+    "title": "Bub · Bài học tháng 12",
+    "pdf": "lessons/bub/Bub-Dec.pdf",
+    "texts": "lessons/bub/Bub-Dec-texts.json"
   }
 ]

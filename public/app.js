@@ -8,8 +8,10 @@ const readLocal = () => { if (current?.temporary) return {}; try { return JSON.p
 function stop() { speechVersion++; synth?.cancel(); $('speak').querySelector('span').textContent = 'Nghe phát âm'; }
 function controls() {
   $('prev').disabled = busy || !doc || index === 0;
-  $('next').disabled = busy || !doc || index === cards.length - 1;
-  $('speak').disabled = busy || !synth || !cards[index]?.trim();
+  $('next').textContent = cards.length && index === cards.length - 1 ? '↻ Bắt đầu lại' : 'Thẻ tiếp →';
+  $('next').disabled = busy || !doc || cards.length < 2;
+  $('random').disabled = busy || !doc || cards.length < 2;
+  $('speak').disabled = busy || !synth || !doc;
   $('text').disabled = busy || !doc;
   $('export').disabled = busy || !doc;
   $('library').disabled = busy;
@@ -82,24 +84,87 @@ async function openLesson(id, file = null) {
   } finally { busy = false; controls(); }
 }
 function loadVoices() {
-  const selected = $('voice').value;
-  voices = synth ? synth.getVoices().filter(v => /^en/i.test(v.lang)) : [];
+  const selected = $('voice').value || $('voice').dataset.saved || '';
+  voices = synth ? synth.getVoices()
+    .filter(v => /^en/i.test(v.lang))
+    .sort((a, b) => voicePriority(b) - voicePriority(a) || a.name.localeCompare(b.name)) : [];
   $('voice').replaceChildren();
-  if (!voices.length) $('voice').add(new Option('Tiếng Anh mặc định', ''));
-  voices.forEach(v => $('voice').add(new Option(`${v.name} (${v.lang})`, v.voiceURI)));
-  if (voices.some(v => v.voiceURI === selected)) $('voice').value = selected;
+  if (!voices.length) {
+    $('voice').add(new Option('Tiếng Anh mặc định', ''));
+  } else {
+    $('voice').add(new Option('Tự động chọn giọng tốt nhất', ''));
+  }
+  voices.forEach(v => {
+    const quality = voicePriority(v) >= 3 ? ' · Tự nhiên' : v.localService ? ' · Cục bộ' : '';
+    $('voice').add(new Option(`${v.name}${quality} (${v.lang})`, v.voiceURI));
+  });
+  if (voices.some(v => v.voiceURI === selected)) {
+    $('voice').value = selected;
+    delete $('voice').dataset.saved;
+  }
+}
+function voicePriority(voice) {
+  const name = `${voice.name} ${voice.voiceURI}`.toLowerCase();
+  let score = voice.localService ? 1 : 0;
+  if (/natural|neural|online|enhanced|premium/.test(name)) score += 3;
+  if (/google us english|samantha|ava|aria|jenny|sonia|emma|daniel/.test(name)) score += 2;
+  if (/en-us/.test(voice.lang.toLowerCase())) score += 1;
+  return score;
+}
+function loadSpeechPreferences() {
+  try {
+    const preferences = JSON.parse(localStorage.getItem('english-cards:speech') || '{}');
+    if ([0.7, 0.9, 1].includes(Number(preferences.rate))) $('rate').value = String(preferences.rate);
+    if ([0.9, 1, 1.1].includes(Number(preferences.pitch))) $('pitch').value = String(preferences.pitch);
+    if (typeof preferences.voiceURI === 'string') $('voice').dataset.saved = preferences.voiceURI;
+  } catch {}
+}
+function saveSpeechPreferences() {
+  try {
+    localStorage.setItem('english-cards:speech', JSON.stringify({
+      voiceURI: $('voice').value,
+      rate: Number($('rate').value),
+      pitch: Number($('pitch').value)
+    }));
+  } catch {}
 }
 function speak() {
-  if (!synth || busy || !cards[index]?.trim()) return;
+  if (!synth || busy || !doc) return;
+  if (!cards[index]?.trim()) {
+    const settings = document.querySelector('.settings')?.parentElement;
+    if (settings instanceof HTMLDetailsElement) settings.open = true;
+    $('text').focus();
+    $('status').textContent = 'Thẻ này chưa có lời đọc. Nhập từ hoặc câu tiếng Anh trong ô bên dưới rồi nhấn loa lại.';
+    return;
+  }
   stop(); const token = speechVersion;
-  const utterance = new SpeechSynthesisUtterance(cards[index]); utterance.lang = 'en-US'; utterance.rate = Number($('rate').value);
-  const voice = voices.find(v => v.voiceURI === $('voice').value); if (voice) utterance.voice = voice;
+  const text = cards[index].replace(/\s+/g, ' ').trim();
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = 'en-US';
+  utterance.rate = Number($('rate').value);
+  utterance.pitch = Number($('pitch').value);
+  utterance.volume = 1;
+  const selectedURI = $('voice').value;
+  const voice = voices.find(v => v.voiceURI === selectedURI) || voices.find(v => voicePriority(v) >= 3) || voices[0];
+  if (voice) utterance.voice = voice;
   utterance.onstart = () => { if (token === speechVersion) $('speak').querySelector('span').textContent = 'Đang đọc…'; };
   utterance.onend = () => { if (token === speechVersion) $('speak').querySelector('span').textContent = 'Nghe lại'; };
   utterance.onerror = e => { if (token === speechVersion && !['interrupted', 'canceled'].includes(e.error)) { stop(); $('status').textContent = 'Chưa phát được âm thanh. Hãy chọn giọng khác hoặc thử trình duyệt khác.'; } };
   synth.speak(utterance);
 }
 function move(delta) { if (!busy && doc) { index = Math.max(0, Math.min(cards.length - 1, index + delta)); show(); } }
+function randomCard() {
+  if (busy || !doc || cards.length < 2) return;
+  let nextIndex = index;
+  while (nextIndex === index) nextIndex = Math.floor(Math.random() * cards.length);
+  index = nextIndex;
+  show();
+}
+function moveNext() {
+  if (busy || !doc) return;
+  if (index === cards.length - 1) { index = 0; show(); }
+  else move(1);
+}
 $('library').onchange = e => openLesson(e.target.value);
 $('retry').onclick = () => current && openLesson(current.id, current.file);
 $('upload').onclick = () => $('pdf-file').click();
@@ -110,7 +175,10 @@ $('pdf-file').onchange = async () => {
   if (file.size > 30 * 1024 * 1024) { $('status').textContent = 'Hãy chọn PDF không quá 30 MB.'; return; }
   await openLesson(null, file);
 };
-$('prev').onclick = () => move(-1); $('next').onclick = () => move(1); $('speak').onclick = speak;
+$('prev').onclick = () => move(-1); $('next').onclick = moveNext; $('random').onclick = randomCard; $('speak').onclick = speak;
+$('voice').onchange = saveSpeechPreferences;
+$('rate').onchange = saveSpeechPreferences;
+$('pitch').onchange = saveSpeechPreferences;
 $('text').oninput = () => {
   cards[index] = $('text').value; controls();
   if (current.temporary) { $('status').textContent = 'Lời đọc chỉ được giữ trong bài tạm này, không lưu trên trình duyệt.'; return; }
@@ -126,12 +194,14 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowLeft') move(-1); if (e.key === 'ArrowRight') move(1);
   if (e.code === 'Space') { e.preventDefault(); speak(); }
 });
-window.addEventListener('pagehide', stop); synth?.addEventListener('voiceschanged', loadVoices); loadVoices(); controls();
+window.addEventListener('pagehide', stop); synth?.addEventListener('voiceschanged', loadVoices);
+loadSpeechPreferences(); loadVoices(); controls();
 try {
   const response = await fetch('./lessons.json', { cache: 'no-cache' });
   if (!response.ok) throw new Error('catalog');
   lessons = await response.json();
   if (!Array.isArray(lessons) || !lessons.length || lessons.some(l => !l.id || !l.title || !l.pdf) || new Set(lessons.map(l => l.id)).size !== lessons.length) throw new Error('catalog');
+  lessons = lessons.slice().reverse();
   lessons.forEach(l => $('library').add(new Option(l.title, l.id)));
   await openLesson(lessons[0].id);
 } catch { $('status').textContent = 'Không đọc được thư viện. Kiểm tra lessons.json và mở trang qua web server.'; }

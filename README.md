@@ -36,7 +36,7 @@ Mở http://127.0.0.1:4173. Không cần `npm install`. Không mở `index.html`
 ]
 ```
 
-4. Đăng các file mới và `lessons.json` lên cùng hosting/repository. Bài cũ vẫn xuất hiện trong danh sách.
+4. Đăng các file mới và `lessons.json` lên cùng hosting/repository. Bài cũ vẫn xuất hiện trong danh sách; giao diện tự đưa bài mới thêm gần nhất lên đầu danh sách chọn bài.
 
 ID dùng chữ thường không dấu, số và dấu gạch ngang; mỗi bài có ID riêng. Khi cập nhật PDF mà vẫn muốn giữ bản trước, thêm thành bài mới, ví dụ `bai-02-v2`, thay vì ghi đè file cũ. Website không tự tạo lịch sử cho file bị ghi đè hoặc bị xóa.
 
@@ -53,6 +53,9 @@ Lệnh sao chép PDF, tạo file lời đọc rỗng và bổ sung thư viện. 
 
 - PDF có chữ thật: website tự lấy chữ của từng trang.
 - PDF scan/ảnh: không có OCR; nhập lời đọc trong phần **Tùy chỉnh giọng đọc & nội dung**.
+- Với PDF scan đã chạy OCR ngoại tuyến, nên thêm file `texts.json` vào bài để dùng lời đọc chính xác thay vì phụ thuộc OCR của trình duyệt.
+- Trình duyệt tự ưu tiên giọng tiếng Anh tự nhiên/neural có sẵn. Có thể chọn giọng cụ thể và điều chỉnh tốc độ, cao độ trong phần tùy chỉnh.
+- Giọng đọc phụ thuộc hệ điều hành và trình duyệt. Giọng tốt nhất thường có trên Edge/Windows hoặc giọng online của Chrome; giọng offline sẽ hoạt động ổn định hơn nhưng có thể ít tự nhiên.
 - Sửa trên website được lưu trong trình duyệt, riêng từng bài. Sửa này không tự ghi vào GitHub/hosting.
 - Nhấn **Tải lời đọc (.json)**, đổi tên file tải về thành `texts.json`, chép vào thư mục đúng bài. Thêm trường `"texts": "lessons/bai-02/texts.json"` vào mục bài trong `lessons.json` rồi đăng lại.
 - File lời đọc có dạng `{"1": "Cat", "2": "Dog"}`; số là trang PDF, bắt đầu từ 1. Trang không khai báo sẽ lấy chữ trong PDF. Chuỗi rỗng sẽ tắt lời đọc của trang đó.

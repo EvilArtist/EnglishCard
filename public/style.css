@@ -6,3 +6,5 @@
 
 
 .library-row #upload{flex-shrink:0;white-space:nowrap}.lessonbar{align-items:center}.refresh-button{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:36px;height:36px;padding:8px;background:transparent;border-radius:10px;color:#6c7e71}.refresh-button:hover{background:#edf3e8;color:#2d6048}
+nav{gap:8px}#random{flex-shrink:0}
+@media(max-width:600px){nav{flex-wrap:wrap}nav #dots{order:1;width:100%;text-align:center}nav #prev{order:2}nav #random{order:3}nav #next{order:4}}
