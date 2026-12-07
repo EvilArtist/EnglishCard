@@ -2,29 +2,61 @@ import * as pdfjs from './vendor/pdf.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf.worker.mjs', import.meta.url).href;
 const $ = id => document.getElementById(id);
 let lessons = [], current, doc, cards = [], index = 0, renderTask, renderQueue = Promise.resolve(), revision = 0, busy = false, voices = [], speechVersion = 0;
+let overrides = {}, cardLoads = new Map(), activeUtterance;
 const synth = window.speechSynthesis;
 const key = () => `english-cards:${current.id}:${current.pdf}`;
 const readLocal = () => { if (current?.temporary) return {}; try { return JSON.parse(localStorage.getItem(key()) || '{}'); } catch { return {}; } };
-function stop() { speechVersion++; synth?.cancel(); $('speak').querySelector('span').textContent = 'Nghe phát âm'; }
+function stop() { speechVersion++; activeUtterance = null; synth?.cancel(); $('speak').querySelector('span').textContent = 'Nghe phát âm'; }
 function controls() {
   $('prev').disabled = busy || !doc || index === 0;
   $('next').textContent = cards.length && index === cards.length - 1 ? '↻ Bắt đầu lại' : 'Thẻ tiếp →';
   $('next').disabled = busy || !doc || cards.length < 2;
   $('random').disabled = busy || !doc || cards.length < 2;
-  $('speak').disabled = busy || !synth || !doc;
-  $('text').disabled = busy || !doc;
+  $('speak').disabled = busy || !synth || !doc || !cards[index]?.trim();
+  $('text').disabled = busy || !doc || typeof cards[index] !== 'string';
   $('export').disabled = busy || !doc;
   $('library').disabled = busy;
   $('retry').disabled = busy;
   $('upload').disabled = busy;
 }
+async function loadCardText(pageIndex) {
+  if (typeof cards[pageIndex] === 'string') return cards[pageIndex];
+  if (cardLoads.has(pageIndex)) return cardLoads.get(pageIndex);
+  const lesson = current, document = doc, pageNo = pageIndex + 1;
+  const local = readLocal();
+  const promise = (async () => {
+    let text = typeof local?.[pageNo] === 'string'
+      ? local[pageNo]
+      : overrides[pageNo];
+    if (typeof text !== 'string') {
+      const page = await document.getPage(pageNo);
+      const content = await page.getTextContent();
+      text = content.items.map(item => item.str).join(' ').trim();
+    }
+    if (lesson === current && document === doc) cards[pageIndex] = text;
+    return text;
+  })();
+  cardLoads.set(pageIndex, promise);
+  try { return await promise; }
+  finally { if (cardLoads.get(pageIndex) === promise) cardLoads.delete(pageIndex); }
+}
 async function show() {
   stop(); const token = ++revision;
   $('dots').textContent = `${index + 1} / ${cards.length}`;
   $('progress').style.width = `${(index + 1) / cards.length * 100}%`;
-  $('text').value = cards[index] || '';
-  $('status').textContent = cards[index]?.trim() ? 'Bấm nút loa và cùng đọc theo nhé.' : 'Chữ nằm trong ảnh? Mở tùy chỉnh và nhập lời đọc cho thẻ này.';
+  $('text').value = typeof cards[index] === 'string' ? cards[index] : '';
+  $('status').textContent = typeof cards[index] === 'string'
+    ? cards[index].trim() ? 'Bấm nút loa và cùng đọc theo nhé.' : 'Chữ nằm trong ảnh? Mở tùy chỉnh và nhập lời đọc cho thẻ này.'
+    : 'Đang chuẩn bị lời đọc cho thẻ này…';
   controls(); $('canvas').hidden = true; renderTask?.cancel();
+  const textReady = loadCardText(index).then(() => {
+    if (token !== revision) return;
+    $('text').value = cards[index] || '';
+    $('status').textContent = cards[index]?.trim() ? 'Bấm nút loa và cùng đọc theo nhé.' : 'Chữ nằm trong ảnh? Mở tùy chỉnh và nhập lời đọc cho thẻ này.';
+    controls();
+  }).catch(() => {
+    if (token === revision) $('status').textContent = 'Không lấy được lời đọc. Bấm Tải lại bài để thử lại.';
+  });
   renderQueue = renderQueue.catch(() => {}).then(async () => {
     if (token !== revision) return;
     try {
@@ -40,7 +72,7 @@ async function show() {
       if (token === revision && error.name !== 'RenderingCancelledException') $('status').textContent = 'Không hiển thị được trang. Bấm Tải lại bài để thử lại.';
     }
   });
-  await renderQueue;
+  await Promise.all([renderQueue, textReady]);
 }
 async function openLesson(id, file = null) {
   if (busy) return;
@@ -51,22 +83,32 @@ async function openLesson(id, file = null) {
   controls(); $('canvas').hidden = true; $('status').textContent = 'Đang mở bài học…';
   let pending;
   try {
-    pending = await pdfjs.getDocument(current.temporary ? { data: await current.file.arrayBuffer() } : { url: new URL(current.pdf, document.baseURI).href }).promise;
+    const textsReady = current.texts
+      ? fetch(new URL(current.texts, document.baseURI), { cache: 'no-cache' }).then(async response => {
+          if (!response.ok) throw new Error('texts');
+          const texts = await response.json();
+          if (!texts || Array.isArray(texts) || typeof texts !== 'object' || Object.values(texts).some(value => typeof value !== 'string')) throw new Error('texts');
+          return texts;
+        })
+      : Promise.resolve({});
+    const source = current.temporary
+      ? { data: await current.file.arrayBuffer() }
+      : { url: new URL(current.pdf, document.baseURI).href };
+    pending = await pdfjs.getDocument({
+      ...source,
+      disableAutoFetch: true,
+      useSystemFonts: true
+    }).promise;
     if (pending.numPages > 300) throw new Error('too-many');
-    let overrides = {};
-    if (current.texts) {
-      const response = await fetch(current.texts, { cache: 'no-cache' });
-      if (!response.ok) throw new Error('texts');
-      overrides = await response.json();
-      if (!overrides || Array.isArray(overrides) || typeof overrides !== 'object' || Object.values(overrides).some(v => typeof v !== 'string')) throw new Error('texts');
-    }
-    const local = readLocal(), next = [];
-    for (let pageNo = 1; pageNo <= pending.numPages; pageNo++) {
-      const page = await pending.getPage(pageNo);
-      const text = await page.getTextContent();
-      next.push(typeof local?.[pageNo] === 'string' ? local[pageNo] : overrides[pageNo] ?? text.items.map(item => item.str).join(' ').trim());
-    }
-    await doc?.destroy(); doc = pending; pending = null; cards = next; index = 0;
+    const nextOverrides = await textsReady;
+    const pageCount = pending.numPages;
+    await doc?.destroy(); doc = pending; pending = null; overrides = nextOverrides;
+    const local = readLocal();
+    cards = Array.from({ length: pageCount }, (_, pageIndex) => {
+      const pageNo = pageIndex + 1;
+      return typeof local?.[pageNo] === 'string' ? local[pageNo] : overrides[pageNo];
+    });
+    index = 0; cardLoads.clear();
     $('library').querySelector('[data-temporary]')?.remove();
     if (current.temporary) { const option = new Option(current.title, ''); option.disabled = true; option.dataset.temporary = 'true'; $('library').add(option); }
     $('library').value = current.temporary ? '' : current.id;
@@ -140,6 +182,7 @@ function speak() {
   stop(); const token = speechVersion;
   const text = cards[index].replace(/\s+/g, ' ').trim();
   const utterance = new SpeechSynthesisUtterance(text);
+  activeUtterance = utterance;
   utterance.lang = 'en-US';
   utterance.rate = Number($('rate').value);
   utterance.pitch = Number($('pitch').value);
@@ -148,8 +191,9 @@ function speak() {
   const voice = voices.find(v => v.voiceURI === selectedURI) || voices.find(v => voicePriority(v) >= 3) || voices[0];
   if (voice) utterance.voice = voice;
   utterance.onstart = () => { if (token === speechVersion) $('speak').querySelector('span').textContent = 'Đang đọc…'; };
-  utterance.onend = () => { if (token === speechVersion) $('speak').querySelector('span').textContent = 'Nghe lại'; };
+  utterance.onend = () => { if (token === speechVersion) { activeUtterance = null; $('speak').querySelector('span').textContent = 'Nghe lại'; } };
   utterance.onerror = e => { if (token === speechVersion && !['interrupted', 'canceled'].includes(e.error)) { stop(); $('status').textContent = 'Chưa phát được âm thanh. Hãy chọn giọng khác hoặc thử trình duyệt khác.'; } };
+  if (synth.paused) synth.resume();
   synth.speak(utterance);
 }
 function move(delta) { if (!busy && doc) { index = Math.max(0, Math.min(cards.length - 1, index + delta)); show(); } }
@@ -185,9 +229,20 @@ $('text').oninput = () => {
   try { const edits = readLocal() || {}; edits[index + 1] = cards[index]; localStorage.setItem(key(), JSON.stringify(edits)); $('status').textContent = 'Đã lưu lời đọc trên trình duyệt này. Tải lời đọc để lưu vào project.'; }
   catch { $('status').textContent = 'Trình duyệt không lưu được. Hãy tải lời đọc trước khi đóng trang.'; }
 };
-$('export').onclick = () => {
-  const blob = new Blob([JSON.stringify(Object.fromEntries(cards.map((text, i) => [i + 1, text])), null, 2) + '\n'], { type: 'application/json' });
-  const url = URL.createObjectURL(blob), link = document.createElement('a'); link.href = url; link.download = `${current.id}-texts.json`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+$('export').onclick = async () => {
+  if (busy || !doc) return;
+  busy = true; controls(); $('status').textContent = 'Đang chuẩn bị toàn bộ lời đọc…';
+  try {
+    await Promise.all(Array.from({ length: cards.length }, (_, pageIndex) => loadCardText(pageIndex)));
+    const blob = new Blob([JSON.stringify(Object.fromEntries(cards.map((text, i) => [i + 1, text])), null, 2) + '\n'], { type: 'application/json' });
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url; link.download = `${current.id}-texts.json`; link.hidden = true;
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $('status').textContent = 'Đã tải file lời đọc.';
+  } catch {
+    $('status').textContent = 'Không tải được toàn bộ lời đọc. Hãy thử lại.';
+  } finally { busy = false; controls(); }
 };
 document.addEventListener('keydown', e => {
   if (/INPUT|SELECT|TEXTAREA|BUTTON|SUMMARY|A/.test(e.target.tagName)) return;

@@ -9,6 +9,7 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'english-cards-test-'));
 try {
   fs.cpSync(path.join(project, 'scripts'), path.join(temp, 'scripts'), { recursive: true });
   fs.cpSync(path.join(project, 'public'), path.join(temp, 'public'), { recursive: true });
+  const originalLessonCount = JSON.parse(fs.readFileSync(path.join(temp, 'public/lessons.json'), 'utf8')).length;
   const original = fs.readFileSync(path.join(temp, 'public/lessons/bub/bub.pdf'));
   const script = path.join(temp, 'scripts/add-lesson.mjs');
   const args = [script, path.join(temp, 'public/lessons/bub/bub.pdf'), 'test-new', 'Test lesson'];
@@ -16,9 +17,9 @@ try {
   assert.equal(added.status, 0, added.stderr);
   const manifest = fs.readFileSync(path.join(temp, 'public/lessons.json'), 'utf8');
   const lessons = JSON.parse(manifest);
-  assert.equal(lessons.length, 2);
+  assert.equal(lessons.length, originalLessonCount + 1);
   assert.equal(lessons[0].id, 'bub');
-  assert.equal(lessons[1].id, 'test-new');
+  assert.equal(lessons.at(-1).id, 'test-new');
   assert.deepEqual(fs.readFileSync(path.join(temp, 'public/lessons/bub/bub.pdf')), original);
   assert.deepEqual(fs.readFileSync(path.join(temp, 'public/lessons/test-new/lesson.pdf')), original);
   const duplicate = spawnSync(process.execPath, args, { encoding: 'utf8' });
